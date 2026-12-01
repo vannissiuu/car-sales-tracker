@@ -20,6 +20,8 @@ import urllib.request
 import ssl
 from datetime import datetime, timezone
 
+from market_overview import build_market_overview
+
 import html as _html_mod
 def _esc(s):
     """HTML 转义，用于把 Python 端字符串安全地拼进静态模板文本。"""
@@ -391,6 +393,7 @@ def main():
     price_payload = build_price_payload(prices_raw)
     print(f"  售价表 {len(price_payload['models'])} 款车型有售价数据")
 
+    overview_json = json.dumps(build_market_overview(rows), ensure_ascii=False, separators=(",", ":"))
     data_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     news_json = json.dumps(news, ensure_ascii=False, separators=(",", ":"))
     meta_json = json.dumps(meta, ensure_ascii=False, separators=(",", ":"))
@@ -416,6 +419,7 @@ def main():
 
     html = HTML_TEMPLATE
     html = html.replace("@@ECHARTS_TAG@@", echarts_tag)
+    html = html.replace("@@OVERVIEW_JSON@@", overview_json.replace("<", "\\u003c"))
     html = html.replace("@@DATA_JSON@@", data_json)
     html = html.replace("@@NEWS_JSON@@", news_json)
     html = html.replace("@@META_JSON@@", meta_json)
@@ -848,6 +852,60 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
 .news-nosrc{color:var(--text-muted);}
 .dyn-unconfigured-note{font-size:10.5px;color:var(--text-muted);margin-top:8px;}
 
+.dashboard-views{padding:10px 12px;margin-bottom:14px;}
+.dashboard-views[hidden]{display:none;}
+.dashboard-views .chip{font:inherit;font-size:13px;}
+.overview-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 16px;padding:3px 4px 0;margin-bottom:12px;}
+.overview-heading h1{display:inline;margin:0 12px 0 0;font-size:23px;}
+.overview-caption,.overview-note{font-size:12px;color:var(--text-muted);}
+.overview-period{font-size:14px;font-weight:700;}
+.overview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.overview-card{min-width:0;padding:14px 16px;}
+.overview-card h2{font-size:15px;margin:0;}
+.overview-metric{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 18px;}
+.overview-metric-label,.overview-stat-label{font-size:13px;color:var(--text-secondary);}
+.overview-value{font-size:clamp(25px,3.2vw,38px);font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;}
+.overview-unit{margin-left:6px;font-size:13px;color:var(--text-secondary);}
+.overview-deltas{display:flex;gap:20px;}
+.overview-deltas .delta{display:block;font-size:15px;font-weight:700;margin-top:4px;}
+.overview-trend{margin:12px 0;}
+.overview-card-title{display:flex;align-items:center;gap:9px;flex-wrap:wrap;}
+#overviewTrendChart{width:100%;height:230px;}
+.overview-detail .overview-card-title{border-bottom:1px solid var(--grid);padding-bottom:10px;margin-bottom:12px;}
+.overview-detail-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.overview-detail-cols>div+div{padding-left:12px;border-left:1px solid var(--grid);}
+.overview-brand-cols{grid-template-columns:minmax(125px,0.8fr) minmax(0,1.2fr);}
+.overview-period-label{background:var(--chip-bg);color:var(--text-secondary);border-radius:6px;padding:3px 7px;font-size:12px;display:inline-block;}
+.overview-share{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:8px 0;}
+.overview-share .overview-value,.overview-brand-cols .overview-value{font-size:28px;}
+.overview-share-bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--grid);margin:10px 0;}
+.overview-share-bar span{background:var(--series-1);}
+.overview-energy-row{display:flex;justify-content:space-between;gap:4px 7px;flex-wrap:wrap;font-size:12px;margin:6px 0;}
+.overview-energy-row strong,.overview-rank td:last-child{font-variant-numeric:tabular-nums;}
+.overview-fuel-key,.overview-electric-key{display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;background:var(--muted-line);vertical-align:2px;}
+.overview-electric-key{background:var(--series-1);}
+.overview-rank{width:100%;border-collapse:collapse;table-layout:auto;font-size:12px;}
+.overview-rank th,.overview-rank td{border-bottom:1px solid var(--grid);padding:5px 4px;text-align:left;}
+.overview-rank th{color:var(--text-muted);font-weight:400;}
+.overview-rank th:last-child,.overview-rank td:last-child{text-align:right;white-space:nowrap;}
+.overview-rank td:first-child{color:var(--text-muted);width:22px;}
+.overview-rank tbody tr:last-child td{border-bottom:0;}
+.overview-brand-stat+.overview-brand-stat{margin-top:12px;}
+.overview-brand-stat .overview-note{margin-top:4px;}
+.overview-action{text-align:right;margin-top:12px;}
+.overview-source{margin:12px 4px 0;}
+#marketOverview[hidden],#salesAnalysis[hidden]{display:none;}
+@media (max-width: 880px){
+  .overview-details{grid-template-columns:1fr;}
+}
+@media (max-width: 560px){
+  .overview-grid{grid-template-columns:1fr;}
+  .overview-heading h1{display:block;}
+  .overview-detail-cols{grid-template-columns:1fr;}
+  .overview-detail-cols>div+div{padding:10px 0 0;border-left:0;border-top:1px solid var(--grid);}
+  #overviewTrendChart{height:205px;}
+}
+
 @media (max-width: 880px){
   .main-grid{flex-direction:column;}
   .legend-panel{width:100%;max-height:320px;}
@@ -870,6 +928,40 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
     <button class="theme-btn" id="themeBtn" type="button">🌓 切换主题</button>
   </header>
 
+  <nav class="card dashboard-views chip-row" aria-label="看板视图" id="dashboardViews" hidden>
+    <button class="chip" type="button" id="overviewViewBtn" aria-controls="marketOverview" aria-pressed="false">市场总览</button>
+    <button class="chip" type="button" id="analysisViewBtn" aria-controls="salesAnalysis" aria-pressed="true">筛选分析</button>
+  </nav>
+  <main id="marketOverview" hidden>
+    <div class="overview-heading">
+      <div><h1>市场总览</h1><span class="overview-caption">乘用车零售 · 不含进口车型</span></div>
+      <span class="overview-period" id="overviewPeriod"></span>
+    </div>
+    <div class="overview-grid" id="overviewTotals"></div>
+    <section class="card overview-card overview-trend" aria-labelledby="overviewTrendTitle">
+      <div class="overview-card-title">
+        <h2 id="overviewTrendTitle">月度零售走势</h2><span class="overview-caption">单位：万辆</span>
+      </div>
+      <div id="overviewTrendChart"></div>
+    </section>
+    <div class="overview-grid overview-details">
+      <section class="card overview-card overview-detail" aria-labelledby="overviewEnergyTitle">
+        <div class="overview-card-title"><h2 id="overviewEnergyTitle">能源结构</h2></div>
+        <div class="overview-detail-cols" id="overviewEnergy"></div>
+        <div class="overview-action"><button class="small-btn" id="overviewEnergyBtn" type="button">查看能源走势 →</button></div>
+      </section>
+      <section class="card overview-card overview-detail" aria-labelledby="overviewBrandTitle">
+        <div class="overview-card-title">
+          <h2 id="overviewBrandTitle">品牌表现</h2><span class="overview-period-label" id="overviewBrandPeriod"></span>
+        </div>
+        <div class="overview-detail-cols overview-brand-cols" id="overviewBrands"></div>
+        <div class="overview-action"><button class="small-btn" id="overviewBrandBtn" type="button">查看品牌明细 →</button></div>
+      </section>
+    </div>
+    <p class="overview-source overview-note">数据来源：车主之家</p>
+  </main>
+
+  <main id="salesAnalysis">
   <div class="card controls">
     <div class="ctrl-group">
       <div class="ctrl-label">年份</div>
@@ -1061,6 +1153,7 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
       「统计范围」一节——那里会完整列出当前筛选条件下计入该对象的每一个车型，不做省略，方便逐条核对。</p>
     </div>
   </details>
+  </main>
 </div>
 
 <div class="comp-tooltip" id="compTooltip"></div>
@@ -1113,6 +1206,8 @@ var PALETTE = {
   dark:  ['#0096d7','#d95926','#199e70','#bb8800','#d55181','#008300','#9085e9','#e66767']
 };
 
+var OVERVIEW = @@OVERVIEW_JSON@@;
+
 /* ---------------- 主题 ---------------- */
 function getSystemDark(){
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -1126,7 +1221,7 @@ function applyTheme(t){
   if(t){ document.documentElement.setAttribute('data-theme', t); }
   else { document.documentElement.removeAttribute('data-theme'); }
   try{ localStorage.setItem('cn-auto-dash-theme', t || ''); }catch(e){}
-  renderAll();
+  renderDashboardTheme();
 }
 (function initTheme(){
   var saved = null;
@@ -1139,7 +1234,7 @@ document.getElementById('themeBtn').addEventListener('click', function(){
 });
 if(window.matchMedia){
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function(){
-    if(!document.documentElement.getAttribute('data-theme')) renderAll();
+    if(!document.documentElement.getAttribute('data-theme')) renderDashboardTheme();
   });
 }
 function cssVar(name){
@@ -1695,10 +1790,10 @@ document.getElementById('clearBtn').addEventListener('click', function(){
    任何一处漏复位，用户点完还会残留上一次的筛选，比不给这个按钮更糟。
    刻意不复位的只有主题（深/浅色）：那是个人偏好、存在 localStorage 里，
    跟"看板筛选状态"不是一回事，复位它等于替用户改设置。 */
-function resetAll(){
+function resetAll(gran){
   state.year        = YEARS[YEARS.length-1];   // 最新年份，从数据推导，不写死
   state.viewMode    = 'month';
-  state.gran        = 'manu';
+  state.gran        = gran || 'manu';
   state.bodyType    = -1;
   state.owner       = 'all';
   state.energy      = 'all';
@@ -1729,7 +1824,7 @@ function resetAll(){
   syncControlStates();
   renderAll();
 }
-document.getElementById('resetAllBtn').addEventListener('click', resetAll);
+document.getElementById('resetAllBtn').addEventListener('click', function(){ resetAll(); });
 
 document.getElementById('legendSearch').addEventListener('input', function(e){
   state.searchTerm = e.target.value.trim();
@@ -1742,6 +1837,7 @@ document.getElementById('tableToggleBtn').addEventListener('click', function(){
   document.getElementById('downloadCsvBtn').style.display = state.tableView ? '' : 'none';
   document.getElementById('tableToggleBtn').textContent = state.tableView ? '切换为图表视图' : '切换为表格视图';
   if(state.tableView) renderTable(lastUniverse);
+  else chart.resize();
   updateEmptyHint();
 });
 document.getElementById('downloadCsvBtn').addEventListener('click', function(){
@@ -1945,7 +2041,10 @@ function syncControlStates(){
 
 /* ---------------- 主图表 ---------------- */
 var chart = echarts.init(document.getElementById('chart'));
-window.addEventListener('resize', function(){ chart.resize(); });
+window.addEventListener('resize', function(){
+  if(!document.getElementById('salesAnalysis').hidden && !state.tableView) chart.resize();
+  if(overviewChart && !document.getElementById('marketOverview').hidden) overviewChart.resize();
+});
 var lastUniverse = null;
 // 修正2：与 lastUniverse 同步维护——当前实际展示的 key 集合（state.shown ∩ 当前池子合法key，
 // 必要时已补 Top20）。renderAll() 之外的直接调用（搜索框 input、下载CSV、切换表格视图）都读它，
@@ -4396,9 +4495,153 @@ function renderAll(){
   document.getElementById('metaCounts').textContent = counts;
 }
 
+/* ---------------- 市场总览 ---------------- */
+var overviewChart = null;
+var overviewPanel = document.getElementById('marketOverview');
+var analysisPanel = document.getElementById('salesAnalysis');
+var overviewTab = document.getElementById('overviewViewBtn');
+var analysisTab = document.getElementById('analysisViewBtn');
+
+function overviewWan(value){
+  return value==null ? '—' : (value/10000).toLocaleString('zh-CN', {minimumFractionDigits:1, maximumFractionDigits:1});
+}
+function overviewPct(value){
+  return value==null ? '—' : value.toFixed(1) + '%';
+}
+function overviewChange(value, unit){
+  if(value==null) return '—';
+  var rounded = Math.round(Math.abs(value)*10)/10;
+  var sign = rounded===0 ? '' : (value>0 ? '+' : '−');
+  return sign + rounded.toFixed(1) + unit;
+}
+function overviewDelta(value, label){
+  var trend = value>0 ? ' up' : (value<0 ? ' down' : '');
+  return '<span class="delta'+trend+'">'+(label ? label+' ' : '')+overviewChange(value,'%')+'</span>';
+}
+function overviewMetric(label, values, comparison){
+  return '<section class="card overview-card overview-metric"><div>'+
+    '<div class="overview-metric-label">'+label+'</div>'+
+    '<span class="overview-value">'+overviewWan(values.sales)+'</span>'+
+    (values.sales==null ? '' : '<span class="overview-unit">万辆</span>')+
+    '</div><div class="overview-deltas">'+
+    '<div><span class="overview-note">同比</span>'+overviewDelta(values.yoy)+'</div>'+
+    (comparison ? '<div><span class="overview-note">环比</span>'+overviewDelta(values.mom)+'</div>' : '')+
+    '</div></section>';
+}
+function overviewEnergyRow(label, values, key){
+  return '<div class="overview-energy-row"><span><i class="'+key+'" aria-hidden="true"></i>'+label+'</span>'+
+    '<strong>'+overviewWan(values.sales)+(values.sales==null ? '' : ' 万辆')+'</strong>'+
+    overviewDelta(values.yoy,'同比')+'</div>';
+}
+function overviewEnergyPeriod(label, data){
+  return '<div><span class="overview-period-label">'+label+'</span>'+
+    '<div class="overview-share"><span class="overview-value">'+overviewPct(data.share)+'</span>'+
+    '<div class="overview-stat-label">新能源份额<div class="overview-note">同比 '+
+    overviewChange(data.shareDelta,' 个百分点')+'</div></div></div>'+
+    (data.share==null ? '' : '<div class="overview-share-bar" aria-hidden="true"><span style="width:'+data.share+'%"></span></div>')+
+    overviewEnergyRow('新能源',data.ev,'overview-electric-key')+
+    overviewEnergyRow('燃油',data.fuel,'overview-fuel-key')+'</div>';
+}
+function buildOverviewCards(){
+  var month = OVERVIEW.month;
+  var cumulative = month===1 ? '1月累计' : '1–'+month+'月累计';
+  document.getElementById('overviewPeriod').textContent = OVERVIEW.year+'年'+month+'月';
+  document.getElementById('overviewTotals').innerHTML =
+    overviewMetric('当月零售量',OVERVIEW.monthTotal,true) + overviewMetric(cumulative,OVERVIEW.ytdTotal,false);
+  document.getElementById('overviewEnergy').innerHTML =
+    overviewEnergyPeriod(month+'月单月',OVERVIEW.energy.month) + overviewEnergyPeriod(cumulative,OVERVIEW.energy.ytd);
+  document.getElementById('overviewBrandPeriod').textContent = cumulative;
+
+  var b = OVERVIEW.brands;
+  var growth = b.comparable==null || b.comparable===0 ? '—' : b.growing+' / '+b.comparable;
+  var topRows = b.top.map(function(row,i){
+    return '<tr><td>'+(i+1)+'</td><td>'+escapeHtml(row.name)+'</td><td>'+overviewWan(row.sales)+'</td></tr>';
+  }).join('');
+  document.getElementById('overviewBrands').innerHTML =
+    '<div><div class="overview-brand-stat"><div class="overview-value">'+growth+'</div>'+
+    '<div class="overview-stat-label">同比增长的可比品牌</div><div class="overview-note">可比品牌指两期均有销量</div></div>'+
+    '<div class="overview-brand-stat"><div class="overview-value">'+overviewPct(b.cr5)+'</div>'+
+    '<div class="overview-stat-label">前五品牌销量占比</div><div class="overview-note">去年同期 '+
+    overviewPct(b.priorCr5)+'</div></div></div>'+
+    '<div><table class="overview-rank"><thead><tr><th scope="col" colspan="2">销量前五品牌</th>'+
+    '<th scope="col">累计销量（万辆）</th></tr></thead><tbody>'+
+    (topRows || '<tr><td colspan="3">—</td></tr>')+'</tbody></table></div>';
+}
+function renderOverviewChart(){
+  if(!overviewChart) overviewChart = echarts.init(document.getElementById('overviewTrendChart'));
+  var fg = cssVar('--text-secondary'), grid = cssVar('--grid');
+  var year = OVERVIEW.year, previousYear = year-1;
+  var trend = OVERVIEW.trend;
+  var series = [[year,trend.current,'--series-1','solid'],[previousYear,trend.previous,'--muted-line','dashed']]
+    .filter(function(item){ return item[1].some(function(value){ return value!=null; }); })
+    .map(function(item){
+      return {name:String(item[0]),type:'line',data:item[1],showSymbol:true,symbolSize:5,connectNulls:false,
+        itemStyle:{color:cssVar(item[2])},lineStyle:{width:2,type:item[3]}};
+    });
+  overviewChart.resize();
+  overviewChart.setOption({
+    animation:false, aria:{enabled:true},
+    grid:{top:33,left:43,right:10,bottom:28},
+    legend:{right:0,top:0,textStyle:{color:fg}},
+    tooltip:{trigger:'axis',backgroundColor:cssVar('--surface-1'),borderColor:cssVar('--grid'),
+      textStyle:{color:cssVar('--text-primary')},valueFormatter:function(value){return overviewWan(value)+' 万辆';}},
+    xAxis:{type:'category',data:trend.months.map(function(month){return month+'月';}),
+      axisLine:{lineStyle:{color:grid}},axisTick:{show:false},axisLabel:{color:fg}},
+    yAxis:{type:'value',scale:true,axisLabel:{color:fg,formatter:function(value){return value/10000;}},
+      splitLine:{lineStyle:{color:grid}}},
+    series:series
+  },true);
+}
+function renderDashboardTheme(){
+  if(overviewPanel.hidden) renderAll();
+  else renderOverviewChart();
+}
+function showDashboardView(view, gran){
+  var showOverview = Boolean(OVERVIEW) && view==='overview';
+  overviewPanel.hidden = !showOverview;
+  analysisPanel.hidden = showOverview;
+  overviewTab.classList.toggle('active',showOverview);
+  analysisTab.classList.toggle('active',!showOverview);
+  overviewTab.setAttribute('aria-pressed',String(showOverview));
+  analysisTab.setAttribute('aria-pressed',String(!showOverview));
+  if(showOverview){
+    closeDrawer();
+    hideCompTooltip();
+    renderOverviewChart();
+  } else {
+    if(!state.tableView) chart.resize();
+    if(gran) resetAll(gran);
+    else renderAll();
+  }
+}
+function selectDashboardView(view, gran){
+  history.replaceState(null,'',view==='analysis' ? '#analysis' : '#overview');
+  showDashboardView(view,gran);
+}
+function dashboardViewFromHash(){
+  return location.hash==='#analysis' ? 'analysis' : 'overview';
+}
+
 renderYearChips();
 resetToTop20();
 renderAll();
+if(OVERVIEW){
+  buildOverviewCards();
+  document.getElementById('dashboardViews').hidden = false;
+  overviewTab.addEventListener('click',function(){selectDashboardView('overview');});
+  analysisTab.addEventListener('click',function(){selectDashboardView('analysis');});
+  document.getElementById('overviewEnergyBtn').addEventListener('click',function(){
+    selectDashboardView('analysis','energy');
+    analysisTab.focus();
+  });
+  document.getElementById('overviewBrandBtn').addEventListener('click',function(){
+    selectDashboardView('analysis','brand');
+    analysisTab.focus();
+  });
+  window.addEventListener('hashchange',function(){showDashboardView(dashboardViewFromHash());});
+  if(dashboardViewFromHash()==='overview') showDashboardView('overview');
+  else analysisTab.classList.add('active');
+}
 })();
 </script>
 </body>

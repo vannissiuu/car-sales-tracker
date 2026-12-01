@@ -22,6 +22,7 @@ verify_scope_filter.py
 """
 
 import argparse
+from pathlib import Path
 import json
 import os
 import re
@@ -4200,7 +4201,7 @@ def main():
         page.on("console", on_console)
         page.on("pageerror", on_pageerror)
 
-        uri = "file://" + html_path
+        uri = Path(html_path).as_uri() + "#analysis"
         try:
             page.goto(uri, timeout=30000)
             page.wait_for_selector("#chart", timeout=15000)
