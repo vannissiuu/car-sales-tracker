@@ -4,7 +4,11 @@
 
 from pathlib import Path
 import csv
+import json
+import re
 import sys
+import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -22,6 +26,51 @@ def row(year, month, brand, sales, energy="燃油"):
         "energy_type": energy,
         "sales": sales,
     }
+
+
+def overview_fixture(include_november):
+    """Use an available prior November and add only the latest November."""
+    rows = []
+    for year, recurring, november in (
+        (2024, (100, 80, 10), (90, 90, 10)),
+        (2025, (120, 130, 20), (300, 100, 20)),
+    ):
+        last_month = 11 if year == 2024 or include_november else 10
+        for month in range(1, last_month + 1):
+            values = november if month == 11 else recurring
+            for brand, sales, energy in zip("甲乙丙", values, ("燃油", "新能源", "燃油")):
+                rows.append(row(year, month, brand, sales, energy))
+    return rows
+
+
+def extract_embedded_json(html, variable):
+    match = re.search(rf"^var {variable} = (.+);$", html, re.MULTILINE)
+    assert match, f"missing embedded {variable}"
+    return json.loads(match.group(1))
+
+
+def run_build_fixture(build_module, rows, temp_dir):
+    csv_path = Path(temp_dir) / "sales.csv"
+    csv_fields = [
+        "year", "month", "manufacturer", "brand", "model", "body_type",
+        "energy_type", "sales",
+    ]
+    with csv_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=csv_fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    output_path = Path(temp_dir) / "docs" / "index.html"
+    with patch.multiple(
+        build_module,
+        CSV_PATH=str(csv_path),
+        NEWS_PATH=str(Path(temp_dir) / "missing-news.json"),
+        PRICES_PATH=str(Path(temp_dir) / "missing-prices.json"),
+        OUT_DIR=str(output_path.parent),
+        OUT_PATH=str(output_path),
+    ), patch.object(build_module, "get_echarts", return_value=("inline", "/* offline test ECharts */")):
+        build_module.main()
+    return output_path.read_text(encoding="utf-8")
 
 
 def test_real_csv_headline_values():
@@ -128,6 +177,56 @@ def test_empty_rows_return_none_and_unknown_energy_follows_build_rule():
     assert result["energy"]["month"]["fuel"]["sales"] == 0
 
 
+def test_build_entrypoint_refreshes_overview_and_raw_when_new_month_arrives():
+    """The real builder must move every embedded payload with the source coverage."""
+    import build as build_module
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        html_october = run_build_fixture(
+            build_module, overview_fixture(include_november=False), temp_dir
+        )
+        overview_october = extract_embedded_json(html_october, "OVERVIEW")
+        raw_october = extract_embedded_json(html_october, "RAW")
+        meta_october = extract_embedded_json(html_october, "META")
+
+        # Reuse the same temporary output path for the next actual build run.
+        # The prior-year comparison is available before the new month arrives.
+        html_november = run_build_fixture(
+            build_module, overview_fixture(include_november=True), temp_dir
+        )
+        overview_november = extract_embedded_json(html_november, "OVERVIEW")
+        raw_november = extract_embedded_json(html_november, "RAW")
+        meta_november = extract_embedded_json(html_november, "META")
+
+    assert (overview_october["year"], overview_october["month"]) == (2025, 10)
+    assert overview_october["trend"]["months"] == list(range(1, 11))
+    assert overview_october["monthTotal"]["sales"] == 270
+    assert overview_october["ytdTotal"]["sales"] == 2700
+    assert [item["name"] for item in overview_october["brands"]["top"][:2]] == ["乙", "甲"]
+    assert overview_october["brands"]["comparable"] == 3
+
+    assert (overview_november["year"], overview_november["month"]) == (2025, 11)
+    assert overview_november["trend"]["months"] == list(range(1, 12))
+    assert overview_november["monthTotal"]["sales"] == 420
+    assert overview_november["ytdTotal"]["sales"] == 3120
+    assert overview_november["trend"]["previous"][-1] == 190
+    assert overview_november["energy"]["month"]["ev"]["sales"] == 100
+    assert overview_november["energy"]["ytd"]["ev"]["sales"] == 1400
+    for bucket, key in (("ev", "e"), ("fuel", "f")):
+        assert sum(series[-1] for series in raw_november["brand"][key]) == overview_november["energy"]["month"][bucket]["sales"]
+    assert [item["name"] for item in overview_november["brands"]["top"][:2]] == ["甲", "乙"]
+    assert overview_november["brands"]["comparable"] == 3
+    assert overview_november["brands"]["growing"] == 3
+
+    assert meta_october["coverageEndMonth"] == 10
+    assert meta_november["coverageEndMonth"] == 11
+    assert meta_november["rows"] == meta_october["rows"] + 3
+    assert "至 2025年11月" in html_november
+    assert raw_october["nMonths"] == 22
+    assert raw_november["nMonths"] == 23
+    assert "/* offline test ECharts */" in html_november
+
+
 if __name__ == "__main__":
     tests = [
         test_real_csv_headline_values,
@@ -136,6 +235,7 @@ if __name__ == "__main__":
         test_january_mom_uses_prior_december_and_energy_pp,
         test_brand_ties_sort_by_name_and_only_positive_pairs_compare,
         test_empty_rows_return_none_and_unknown_energy_follows_build_rule,
+        test_build_entrypoint_refreshes_overview_and_raw_when_new_month_arrives,
     ]
     for test in tests:
         test()
