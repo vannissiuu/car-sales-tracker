@@ -868,16 +868,37 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
 .overview-unit{margin-left:6px;font-size:13px;color:var(--text-secondary);}
 .overview-deltas{display:flex;gap:20px;}
 .overview-deltas .delta{display:block;font-size:15px;font-weight:700;margin-top:4px;}
-.overview-trend{margin:12px 0;}
+.overview-middle{margin:12px 0;}
+.overview-middle .overview-card-title{border-bottom:1px solid var(--grid);padding-bottom:12px;margin-bottom:12px;}
+.overview-switch{display:flex;gap:5px;margin-left:auto;}
+.overview-switch .chip{font-size:12px;padding:4px 8px;}
+.overview-driver-head{display:flex;justify-content:space-between;gap:8px;}
+.overview-driver-row{display:grid;grid-template-columns:5em minmax(0,1fr) 5.5em;gap:8px;align-items:center;font-size:13px;}
+.overview-driver-row>:last-child{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.overview-driver-list{display:grid;align-content:center;gap:8px;min-height:148px;}
+.overview-driver-list.energy{gap:25px;}
+.overview-driver-track{position:relative;height:14px;}
+.overview-driver-track i,.overview-driver-track b{position:absolute;display:block;}
+.overview-driver-track i{width:1px;top:0;bottom:0;background:var(--baseline);}
+.overview-driver-track b{top:2px;height:10px;border-radius:2px;background:var(--critical);opacity:.72;}
+.overview-driver-track b.up{background:var(--good);}
+.overview-driver-summary{background:var(--chip-bg);border-radius:6px;padding:7px 10px;font-size:13px;margin:8px 0 0;}
+.overview-brand-summary{display:flex;gap:6px 22px;flex-wrap:wrap;margin:0 0 10px;}
+.overview-brand-summary>span{white-space:nowrap;}
+.overview-brand-summary strong{margin-left:5px;color:var(--text-primary);}
+.overview-rank .number{text-align:right;white-space:nowrap;}
+.overview-mover-title{font-size:13px;font-weight:650;margin:0 0 4px;}
+.overview-movers .overview-rank td:first-child{color:inherit;width:auto;}
+.overview-movers .overview-rank td{overflow-wrap:anywhere;}
+.overview-movers-note{margin:6px 0 0;}
 .overview-card-title{display:flex;align-items:center;gap:9px;flex-wrap:wrap;}
-#overviewTrendChart{width:100%;height:230px;}
+#overviewTrendChart{width:100%;height:200px;margin-top:6px;}
 .overview-detail .overview-card-title{border-bottom:1px solid var(--grid);padding-bottom:10px;margin-bottom:12px;}
 .overview-detail-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
 .overview-detail-cols>div+div{padding-left:12px;border-left:1px solid var(--grid);}
-.overview-brand-cols{grid-template-columns:minmax(125px,0.8fr) minmax(0,1.2fr);}
 .overview-period-label{background:var(--chip-bg);color:var(--text-secondary);border-radius:6px;padding:3px 7px;font-size:12px;display:inline-block;}
 .overview-share{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:8px 0;}
-.overview-share .overview-value,.overview-brand-cols .overview-value{font-size:28px;}
+.overview-share .overview-value{font-size:28px;}
 .overview-share-bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--grid);margin:10px 0;}
 .overview-share-bar span{background:var(--series-1);}
 .overview-energy-row{display:flex;justify-content:space-between;gap:4px 7px;flex-wrap:wrap;font-size:12px;margin:6px 0;}
@@ -890,16 +911,13 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
 .overview-rank th:last-child,.overview-rank td:last-child{text-align:right;white-space:nowrap;}
 .overview-rank td:first-child{color:var(--text-muted);width:22px;}
 .overview-rank tbody tr:last-child td{border-bottom:0;}
-.overview-brand-stat+.overview-brand-stat{margin-top:12px;}
-.overview-brand-stat .overview-note{margin-top:4px;}
 .overview-action{text-align:right;margin-top:12px;}
 .overview-source{margin:12px 4px 0;}
 #marketOverview[hidden],#salesAnalysis[hidden]{display:none;}
 @media (max-width: 880px){
-  .overview-details{grid-template-columns:1fr;}
+  .overview-grid{grid-template-columns:1fr;}
 }
 @media (max-width: 560px){
-  .overview-grid{grid-template-columns:1fr;}
   .overview-heading h1{display:block;}
   .overview-detail-cols{grid-template-columns:1fr;}
   .overview-detail-cols>div+div{padding:10px 0 0;border-left:0;border-top:1px solid var(--grid);}
@@ -938,12 +956,23 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
       <span class="overview-period" id="overviewPeriod"></span>
     </div>
     <div class="overview-grid" id="overviewTotals"></div>
-    <section class="card overview-card overview-trend" aria-labelledby="overviewTrendTitle">
-      <div class="overview-card-title">
-        <h2 id="overviewTrendTitle">月度零售走势</h2><span class="overview-caption">单位：万辆</span>
-      </div>
-      <div id="overviewTrendChart"></div>
-    </section>
+    <div class="overview-grid overview-middle">
+      <section class="card overview-card" aria-labelledby="overviewDriverTitle">
+        <div class="overview-card-title">
+          <h2 id="overviewDriverTitle">销量变化来自哪里</h2>
+          <div class="overview-switch" id="overviewDriverSwitch" role="group" aria-label="销量变化拆解方式">
+            <button class="chip active" type="button" data-mode="energy" aria-controls="overviewDrivers" aria-pressed="true">能源类型</button>
+            <button class="chip" type="button" data-mode="body" aria-controls="overviewDrivers" aria-pressed="false">车体类型</button>
+          </div>
+        </div>
+        <div id="overviewDrivers" aria-live="polite"></div>
+      </section>
+      <section class="card overview-card" aria-labelledby="overviewTrendTitle">
+        <div class="overview-card-title"><h2 id="overviewTrendTitle">市场走势</h2></div>
+        <div class="overview-caption">月度零售量（万辆）</div>
+        <div id="overviewTrendChart"></div>
+      </section>
+    </div>
     <div class="overview-grid overview-details">
       <section class="card overview-card overview-detail" aria-labelledby="overviewEnergyTitle">
         <div class="overview-card-title"><h2 id="overviewEnergyTitle">能源结构</h2></div>
@@ -953,8 +982,12 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
       <section class="card overview-card overview-detail" aria-labelledby="overviewBrandTitle">
         <div class="overview-card-title">
           <h2 id="overviewBrandTitle">品牌表现</h2><span class="overview-period-label" id="overviewBrandPeriod"></span>
+          <div class="overview-switch" id="overviewBrandSwitch" role="group" aria-label="品牌表现方式">
+            <button class="chip active" type="button" data-mode="top" aria-controls="overviewBrands" aria-pressed="true">销量前五</button>
+            <button class="chip" type="button" data-mode="share" aria-controls="overviewBrands" aria-pressed="false">份额升降</button>
+          </div>
         </div>
-        <div class="overview-detail-cols overview-brand-cols" id="overviewBrands"></div>
+        <div id="overviewBrands" aria-live="polite"></div>
         <div class="overview-action"><button class="small-btn" id="overviewBrandBtn" type="button">查看品牌明细 →</button></div>
       </section>
     </div>
@@ -4552,20 +4585,101 @@ function buildOverviewCards(){
     overviewEnergyPeriod(month+'月单月',OVERVIEW.energy.month) + overviewEnergyPeriod(cumulative,OVERVIEW.energy.ytd);
   document.getElementById('overviewBrandPeriod').textContent = cumulative;
 
+  renderOverviewDrivers('energy');
+  renderOverviewBrands('top');
+}
+function overviewDriverAmount(value){
+  var sign = value>0 ? '+' : value<0 ? '−' : '';
+  return sign+(value!==0 && Math.abs(value)<500 ? formatNum(Math.abs(value))+' 辆' : overviewWan(Math.abs(value)));
+}
+function renderOverviewDrivers(mode){
+  var target = document.getElementById('overviewDrivers');
+  if(!OVERVIEW.drivers){
+    target.textContent = '缺少去年同月数据，暂无法拆解。';
+    return;
+  }
+  var rows = OVERVIEW.drivers[mode];
+  var min = Math.min.apply(null,[0].concat(rows.map(function(row){return row.delta;})));
+  var max = Math.max.apply(null,[0].concat(rows.map(function(row){return row.delta;})));
+  var range = max-min || 1;
+  var zero = max===0 && min===0 ? 50 : -min/range*100;
+  var body = rows.map(function(row){
+    var length = Math.abs(row.delta)/range*100;
+    var start = row.delta<0 ? Math.max(0,zero-length) : zero;
+    return '<div class="overview-driver-row"><span>'+escapeHtml(row.name)+'</span>'+
+      '<span class="overview-driver-track" aria-hidden="true"><i style="left:'+zero+'%"></i>'+
+      '<b class="'+(row.delta>0 ? 'up' : '')+'" style="left:'+start+'%;width:'+length+'%"></b></span>'+
+      '<strong>'+overviewDriverAmount(row.delta)+'</strong></div>';
+  }).join('');
+  var total = OVERVIEW.drivers.total;
+  var note = OVERVIEW.month+' 月同比';
+  if(total===0){
+    note += rows.some(function(row){return row.delta!==0;}) ? '持平，各类别的增减相抵。' : '持平。';
+  } else {
+    note += (total<0 ? '少卖 ' : '多卖 ') + (Math.abs(total)<500 ?
+      formatNum(Math.abs(total))+' 辆' : overviewWan(Math.abs(total))+' 万辆');
+    // An offsetting category can make gross losses exceed the net change.
+    var aligned = rows.filter(function(row){return row.delta*total>0;});
+    var leader = aligned.reduce(function(best,row){
+      return Math.abs(row.delta)>Math.abs(best.delta) ? row : best;
+    },aligned[0]);
+    if(leader){
+      var gross = aligned.reduce(function(sum,row){return sum+row.delta;},0);
+      var denominator = gross===total ? (total<0 ? '总降幅' : '总增量') : (total<0 ? '各下降类别减量' : '各增长类别增量');
+      note += '，'+leader.name+'占'+denominator+'的 '+overviewPct(100*leader.delta/gross);
+    }
+    note += '。';
+  }
+  target.innerHTML =
+    '<div class="overview-driver-head overview-caption"><span>'+(mode==='energy' ? '能源类型' : '车体类型')+
+    '</span><span>同比增减量（万辆）</span></div>'+
+    '<div class="overview-driver-list'+(mode==='energy' ? ' energy' : '')+'">'+body+
+    '</div><p class="overview-driver-summary">'+escapeHtml(note)+'</p>';
+}
+function renderOverviewShares(rows,title,tone){
+  var body = rows.map(function(row){
+    var share = (row.delta>0 ? '+' : '−')+Math.abs(row.delta).toFixed(2);
+    return '<tr><td>'+escapeHtml(row.name)+'</td><td class="number delta '+tone+'">'+share+
+      '</td><td class="number">'+overviewDelta(row.yoy)+'</td></tr>';
+  }).join('');
+  return '<div><h3 class="overview-mover-title delta '+tone+'">'+title+'</h3>'+
+    '<table class="overview-rank"><thead><tr><th scope="col">品牌</th><th scope="col" class="number">份额变化</th>'+
+    '<th scope="col" class="number">销量同比</th></tr></thead><tbody>'+
+    (body || '<tr><td colspan="3">—</td></tr>')+'</tbody></table></div>';
+}
+function renderOverviewBrands(mode){
   var b = OVERVIEW.brands;
   var growth = b.comparable==null || b.comparable===0 ? '—' : b.growing+' / '+b.comparable;
-  var topRows = b.top.map(function(row,i){
-    return '<tr><td>'+(i+1)+'</td><td>'+escapeHtml(row.name)+'</td><td>'+overviewWan(row.sales)+'</td></tr>';
-  }).join('');
-  document.getElementById('overviewBrands').innerHTML =
-    '<div><div class="overview-brand-stat"><div class="overview-value">'+growth+'</div>'+
-    '<div class="overview-stat-label">同比增长的可比品牌</div><div class="overview-note">可比品牌指两期均有销量</div></div>'+
-    '<div class="overview-brand-stat"><div class="overview-value">'+overviewPct(b.cr5)+'</div>'+
-    '<div class="overview-stat-label">前五品牌销量占比</div><div class="overview-note">去年同期 '+
-    overviewPct(b.priorCr5)+'</div></div></div>'+
-    '<div><table class="overview-rank"><thead><tr><th scope="col" colspan="2">销量前五品牌</th>'+
-    '<th scope="col">累计销量（万辆）</th></tr></thead><tbody>'+
-    (topRows || '<tr><td colspan="3">—</td></tr>')+'</tbody></table></div>';
+  var summary = '<div class="overview-brand-summary overview-stat-label">'+
+    '<span title="两期均有销量的品牌">同比增长品牌<strong>'+growth+'</strong></span>'+
+    '<span title="去年同期 '+overviewPct(b.priorCr5)+'">前五品牌合计份额<strong>'+overviewPct(b.cr5)+'</strong></span></div>';
+  var content;
+  if(mode==='share'){
+    content = '<div class="overview-detail-cols overview-movers">'+
+      renderOverviewShares(b.shareUp,'份额上升','up')+renderOverviewShares(b.shareDown,'份额下降','down')+'</div>'+
+      '<p class="overview-note overview-movers-note">份额变化单位为百分点，与上年同期累计比较。</p>';
+  } else {
+    var rows = b.top.map(function(row,i){
+      return '<tr><td>'+(i+1)+'</td><td>'+escapeHtml(row.name)+'</td><td class="number">'+overviewWan(row.sales)+
+        '</td><td class="number">'+overviewDelta(row.yoy)+'</td></tr>';
+    }).join('');
+    content = '<table class="overview-rank"><thead><tr><th scope="col" colspan="2">销量前五品牌</th>'+
+      '<th scope="col" class="number">累计销量（万辆）</th><th scope="col" class="number">销量同比</th></tr></thead><tbody>'+
+      (rows || '<tr><td colspan="4">—</td></tr>')+'</tbody></table>';
+  }
+  document.getElementById('overviewBrands').innerHTML = summary+content;
+}
+function bindOverviewSwitch(id,render){
+  var buttons = document.getElementById(id).querySelectorAll('button');
+  buttons.forEach(function(button){
+    button.addEventListener('click',function(){
+      buttons.forEach(function(peer){
+        peer.classList.toggle('active',peer===button);
+        peer.setAttribute('aria-pressed',String(peer===button));
+      });
+      render(button.dataset.mode);
+    });
+  });
 }
 function renderOverviewChart(){
   if(!overviewChart) overviewChart = echarts.init(document.getElementById('overviewTrendChart'));
@@ -4627,6 +4741,8 @@ resetToTop20();
 renderAll();
 if(OVERVIEW){
   buildOverviewCards();
+  bindOverviewSwitch('overviewDriverSwitch',renderOverviewDrivers);
+  bindOverviewSwitch('overviewBrandSwitch',renderOverviewBrands);
   document.getElementById('dashboardViews').hidden = false;
   overviewTab.addEventListener('click',function(){selectDashboardView('overview');});
   analysisTab.addEventListener('click',function(){selectDashboardView('analysis');});

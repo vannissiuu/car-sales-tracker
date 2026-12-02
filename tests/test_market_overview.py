@@ -15,14 +15,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from market_overview import build_market_overview
 
 
-def row(year, month, brand, sales, energy="燃油"):
+def row(year, month, brand, sales, energy="燃油", body_type="SUV"):
     return {
         "year": year,
         "month": month,
         "manufacturer": f"{brand}厂商",
         "brand": brand,
         "model": f"{brand}车型",
-        "body_type": "SUV",
+        "body_type": body_type,
         "energy_type": energy,
         "sales": sales,
     }
@@ -109,7 +109,7 @@ def test_incomplete_ytd_never_compares_unequal_periods():
     assert result["ytdTotal"] == {"sales": 120, "yoy": None}
     assert result["energy"]["ytd"]["shareDelta"] is None
     assert result["brands"]["priorCr5"] is None
-    assert result["brands"]["top"] == [{"name": "甲", "sales": 120}]
+    assert result["brands"]["top"] == [{"name": "甲", "sales": 120, "yoy": None}]
 
 
 def test_month_yoy_mom_and_ytd_missing_comparator():
@@ -162,9 +162,9 @@ def test_brand_ties_sort_by_name_and_only_positive_pairs_compare():
     result = build_market_overview(rows)
 
     assert result["brands"]["top"] == [
-        {"name": "丁", "sales": 20},
-        {"name": "乙", "sales": 10},
-        {"name": "甲", "sales": 10},
+        {"name": "丁", "sales": 20, "yoy": None},
+        {"name": "乙", "sales": 10, "yoy": 0.0},
+        {"name": "甲", "sales": 10, "yoy": 0.0},
     ]
     assert result["brands"]["comparable"] == 2
     assert result["brands"]["growing"] == 0
@@ -175,6 +175,64 @@ def test_empty_rows_return_none_and_unknown_energy_follows_build_rule():
     result = build_market_overview([row(2025, 1, "甲", 10, "插混")])
     assert result["energy"]["month"]["ev"]["sales"] == 10
     assert result["energy"]["month"]["fuel"]["sales"] == 0
+
+
+def test_month_drivers_reconcile_and_use_canonical_body_names():
+    rows = [
+        row(2024, 10, "甲", 100, "燃油", "SUV"),
+        row(2024, 10, "乙", 50, "新能源", "两厢车"),
+        row(2025, 10, "甲", 60, "燃油", "SUV"),
+        row(2025, 10, "乙", 110, "新能源", "轿车"),
+    ]
+    result = build_market_overview(rows)
+
+    drivers = result["drivers"]
+    assert drivers["total"] == 20
+    assert {item["name"]: item["delta"] for item in drivers["energy"]} == {
+        "新能源": 60,
+        "燃油": -40,
+    }
+    assert {item["name"]: item["delta"] for item in drivers["body"]} == {
+        "SUV": -40,
+        "轿车": 60,
+        "MPV": 0,
+        "其他": 0,
+        "运动汽车": 0,
+    }
+    assert sum(item["delta"] for item in drivers["energy"]) == drivers["total"]
+    assert sum(item["delta"] for item in drivers["body"]) == drivers["total"]
+    assert [item["name"] for item in drivers["energy"]] == ["新能源", "燃油"]
+    assert [item["name"] for item in drivers["body"]][:2] == ["轿车", "SUV"]
+
+
+def test_drivers_are_null_when_prior_month_is_missing():
+    result = build_market_overview([row(2025, 10, "甲", 100)])
+    assert result["drivers"] is None
+
+
+def test_brand_yoy_and_share_movers_use_complete_ytd_union_without_fake_zero_yoy():
+    rows = [
+        row(2024, 1, "甲", 100),
+        row(2024, 1, "乙", 50),
+        row(2024, 1, "退出", 20),
+        row(2025, 1, "甲", 120),
+        row(2025, 1, "乙", 30),
+        row(2025, 1, "新增", 40),
+    ]
+    result = build_market_overview(rows)
+    brands = result["brands"]
+
+    assert [item["name"] for item in brands["top"]] == ["甲", "新增", "乙"]
+    assert brands["top"][0]["sales"] == 120
+    assert abs(brands["top"][0]["yoy"] - 20.0) < 1e-9
+    assert brands["top"][1] == {"name": "新增", "sales": 40, "yoy": None}
+    assert brands["top"][2] == {"name": "乙", "sales": 30, "yoy": -40.0}
+    assert [item["name"] for item in brands["shareUp"]] == ["新增", "甲"]
+    assert [item["name"] for item in brands["shareDown"]] == ["乙", "退出"]
+    assert brands["shareUp"][0]["yoy"] is None
+    assert brands["shareDown"][1]["yoy"] is None
+    assert abs(brands["shareUp"][0]["delta"] - 21.0526315789) < 1e-9
+    assert abs(brands["shareDown"][0]["delta"] + 13.6222910217) < 1e-9
 
 
 def test_build_entrypoint_refreshes_overview_and_raw_when_new_month_arrives():
@@ -235,6 +293,9 @@ if __name__ == "__main__":
         test_january_mom_uses_prior_december_and_energy_pp,
         test_brand_ties_sort_by_name_and_only_positive_pairs_compare,
         test_empty_rows_return_none_and_unknown_energy_follows_build_rule,
+        test_month_drivers_reconcile_and_use_canonical_body_names,
+        test_drivers_are_null_when_prior_month_is_missing,
+        test_brand_yoy_and_share_movers_use_complete_ytd_union_without_fake_zero_yoy,
         test_build_entrypoint_refreshes_overview_and_raw_when_new_month_arrives,
     ]
     for test in tests:
