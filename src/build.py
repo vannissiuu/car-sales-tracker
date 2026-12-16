@@ -64,6 +64,13 @@ PRICES_PATH = os.environ.get("PRICES_JSON") or _first_existing(
     os.path.join("data", "prices.json"),
     os.path.join(REPO_ROOT, "data", "prices.json"),
 )
+# 月份级销量来源标注：可选。数据结构为
+# {"YYYY-MM": {"name": "...", "url": "https://...", "note": "..."}}。
+# 不存在或解析失败时不改变原有看板行为。
+SALES_SOURCES_PATH = os.environ.get("SALES_SOURCES_JSON") or _first_existing(
+    os.path.join("data", "sales_sources.json"),
+    os.path.join(REPO_ROOT, "data", "sales_sources.json"),
+)
 
 # 实时动态检索接口地址（可选）。留空 "" 时：看板不显示"查最新"按钮，
 # 只展示 news.json 预生成的快照，不发任何实时请求、不报错、不显示坏掉的按钮。
@@ -98,6 +105,138 @@ def load_rows():
     with open(CSV_PATH, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         return list(reader)
+
+
+def load_sales_sources():
+    """读取可选的月份级销量来源元数据。
+
+    只接受 YYYY-MM 键和 name/url/note 字段；来源文件不可用时返回空字典，
+    让看板继续沿用原有来源展示和数据加载流程。
+    """
+    if not os.path.isfile(SALES_SOURCES_PATH):
+        return {}
+    try:
+        with open(SALES_SOURCES_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"  sales_sources.json 解析失败，忽略来源标注: {exc}")
+        return {}
+    if not isinstance(raw, dict):
+        print("  sales_sources.json 顶层不是对象，忽略来源标注")
+        return {}
+
+    sources = {}
+    for period, item in raw.items():
+        if not isinstance(period, str) or len(period) != 7:
+            continue
+        try:
+            year, month = (int(part) for part in period.split("-"))
+        except (TypeError, ValueError):
+            continue
+        if year < 1900 or month < 1 or month > 12 or period != f"{year:04d}-{month:02d}":
+            continue
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        url = str(item.get("url") or "").strip()
+        # 元数据最终会被拼进 HTML；只允许常见的网页链接，避免生成 javascript: 等危险链接。
+        if url and not url.lower().startswith(("http://", "https://")):
+            url = ""
+        note = str(item.get("note") or "").strip()
+        sources[period] = {"name": name, "url": url, "note": note}
+    return sources
+
+
+def _sales_source_entries(rows, sources):
+    """返回数据覆盖月份中有来源元数据的月份，按时间从早到晚排列。"""
+    periods = set()
+    for row in rows:
+        try:
+            periods.add((int(row["year"]), int(row["month"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not isinstance(sources, dict):
+        return []
+    entries = []
+    for year, month in sorted(periods):
+        period = f"{year:04d}-{month:02d}"
+        record = sources.get(period)
+        if isinstance(record, dict) and record.get("name"):
+            entries.append((period, record))
+    return entries
+
+
+def _sales_source_default_note(record):
+    return record.get("note", "") or (
+        "本期为单月补采公开来源，车型名称、分类和统计口径可能与历史数据源存在差异，"
+        "请勿与历史月份做严格同比判断。"
+    )
+
+
+def build_sales_source_note(rows, sources):
+    """按所有匹配月份生成来源标注，返回 overview/analysis 两处所需的 HTML。"""
+    entries = _sales_source_entries(rows, sources)
+    if not entries:
+        return {
+            "overview": "数据来源：车主之家",
+            "analysis": "",
+            "display": "none",
+            "entries": [],
+        }
+
+    rendered_entries = []
+    for period, record in entries:
+        year, month = (int(part) for part in period.split("-"))
+        name = _esc(record.get("name", ""))
+        url = record.get("url", "")
+        if url:
+            source = (
+                f'<a href="{_esc(url)}" target="_blank" '
+                f'rel="noopener noreferrer">{name}</a>'
+            )
+        else:
+            source = name
+        period_label = f"{year}年{month}月"
+        note = _esc(_sales_source_default_note(record))
+        rendered_entries.append(f"{period_label}：{source}。{note}")
+
+    # 明确把未标注的历史月份与补采月份区分开，避免“最新月份”之后新增月份时
+    # 旧的 November 标注被静默覆盖。
+    rendered = "数据来源：常规月份为车主之家；标注月份：" + "；".join(rendered_entries)
+    return {
+        "overview": rendered,
+        "analysis": rendered,
+        "display": "block",
+        "entries": entries,
+    }
+
+
+def build_caliber_long(rows, sources):
+    """来源有切换时，把关于数据中的历史口径说明限定为常规月份。"""
+    entries = _sales_source_entries(rows, sources)
+    if not entries:
+        return CALIBER_LONG
+
+    text = CALIBER_LONG.replace(
+        "本看板销量数据采集自车主之家",
+        "常规月份销量数据采集自车主之家",
+        1,
+    ).replace(
+        "另注：数据源声明其销量不包含进口车型。",
+        "另注：常规月份数据源声明其销量不包含进口车型。",
+        1,
+    )
+    labels = "；".join(
+        f"{period[:4]}年{int(period[5:]):02d}月使用「{record['name']}」"
+        for period, record in entries
+    )
+    return (
+        text
+        + f"另：{labels}。上述月份使用对应的公开补采来源，车型名称、分类和零售口径"
+        "可能与常规月份存在差异，请结合页面来源标注解读，不要直接做严格同比判断。"
+    )
 
 
 def build_dim_table(rows, keyfunc, n_months):
@@ -393,6 +532,12 @@ def main():
     price_payload = build_price_payload(prices_raw)
     print(f"  售价表 {len(price_payload['models'])} 款车型有售价数据")
 
+    print("加载 sales_sources.json（可选，月份来源标注用）...")
+    sales_sources = load_sales_sources()
+    source_note = build_sales_source_note(rows, sales_sources)
+    caliber_long = build_caliber_long(rows, sales_sources)
+    print(f"  来源标注 {len(sales_sources)} 个月，覆盖月份 {len(source_note['entries'])} 个")
+
     overview_json = json.dumps(build_market_overview(rows), ensure_ascii=False, separators=(",", ":"))
     data_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     news_json = json.dumps(news, ensure_ascii=False, separators=(",", ":"))
@@ -425,6 +570,9 @@ def main():
     html = html.replace("@@META_JSON@@", meta_json)
     html = html.replace("@@PRICE_JSON@@", price_json)
     html = html.replace("@@DYNAMICS_API_BASE_JSON@@", dynamics_api_base_json)
+    html = html.replace("@@SALES_SOURCE_OVERVIEW@@", source_note["overview"])
+    html = html.replace("@@SALES_SOURCE_NOTE@@", source_note["analysis"])
+    html = html.replace("@@SALES_SOURCE_DISPLAY@@", source_note["display"])
     html = html.replace(
         "@@COVERAGE_TEXT@@",
         f"数据覆盖 {meta['coverageStartYear']}年{meta['coverageStartMonth']}月 "
@@ -432,7 +580,7 @@ def main():
     )
     html = html.replace("@@UPDATE_TEXT@@", f"更新时间 {meta['buildTime']}")
     html = html.replace("@@CALIBER_SHORT@@", _esc(CALIBER_SHORT))
-    html = html.replace("@@CALIBER_LONG@@", _esc(CALIBER_LONG))
+    html = html.replace("@@CALIBER_LONG@@", _esc(caliber_long))
     html = html.replace("@@MULTI_BRAND_DESC@@", _esc(meta["multiBrandDesc"]))
     html = html.replace(
         "@@MANU_COUNT@@", str(meta["manufacturers"])
@@ -913,6 +1061,9 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
 .overview-rank tbody tr:last-child td{border-bottom:0;}
 .overview-action{text-align:right;margin-top:12px;}
 .overview-source{margin:12px 4px 0;}
+.overview-source a,.analysis-source a{color:var(--info-fg);text-decoration:none;font-weight:600;}
+.overview-source a:hover,.analysis-source a:hover{text-decoration:underline;}
+.analysis-source{margin:12px 4px 0;color:var(--text-muted);font-size:12px;line-height:1.6;}
 #marketOverview[hidden],#salesAnalysis[hidden]{display:none;}
 @media (max-width: 880px){
   .overview-grid{grid-template-columns:1fr;}
@@ -991,10 +1142,11 @@ table.mtable th:first-child,table.mtable td:first-child{text-align:left;}
         <div class="overview-action"><button class="small-btn" id="overviewBrandBtn" type="button">查看品牌明细 →</button></div>
       </section>
     </div>
-    <p class="overview-source overview-note">数据来源：车主之家</p>
+    <p class="overview-source overview-note">@@SALES_SOURCE_OVERVIEW@@</p>
   </main>
 
   <main id="salesAnalysis">
+  <p class="analysis-source" id="analysisSourceNote" style="display:@@SALES_SOURCE_DISPLAY@@;">@@SALES_SOURCE_NOTE@@</p>
   <div class="card controls">
     <div class="ctrl-group">
       <div class="ctrl-label">年份</div>
