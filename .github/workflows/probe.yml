@@ -5,22 +5,10 @@ name: Sync Car Sales Data (16888)
 #   2. push（限 .github/workflows/** 路径）—— 工作流文件本身改动时自动跑一次，方便验证改动没有写挂
 #   3. schedule —— 每月自动抓上一个完整月份的销量数据，不需要人工操作
 #
-# 每月 15 日和 18 日各跑一次（2026-09 从"每月 25 日一次"改过来）。
-#
-# 为什么是 15/18：实测数据源 xl.16888.com 的页脚「数据更新日期」，2026.06 的数据在
-# 2026-07-10 放出、2026.07 的数据在 2026-08-12 放出，即"次月 10–12 日"；上游乘联会的
-# 详细月报也是次月约 9 日（春节影响的 1、2 月约 12 日）、中汽协约 10–11 日，链条吻合。
-# 原来的 25 日晚了约 13 天。完整证据见 docs-project/数据源发布时点调研.md。
-#
-# 为什么是两个日期而不是一个：15 日是主抓时点（比观测到的最晚发布日 12 日留 3 天缓冲），
-# 18 日是兜底——万一某个月上游顺延（长假、春节），15 日扑空还有第二次机会。
-#
-# 两个日期不会导致"每月更新两次数据"：脚本是幂等的，已经抓过的月份直接跳过。
-# 15 日抓到之后，18 日那次跑完的结论就是"没有缺失月份"，不写数据、不发通知。
-# 反过来 15 日扑空的话，那次运行只在报告里记一笔空跑，不写零、不影响任何已有数据。
-#
-# sync_script.py 里 months_from_2024_01_to_last_complete_month() 保证候选月份列表
-# 永远不包含"当月"（还没结束、必然不完整），所以 15 日跑的时候目标一定是上个完整月份。
+# 每月 15 日至 18 日设置多个错峰窗口：15 日 04:23 UTC 是主抓，16/17 日各有两个重试，
+# 18 日 04:23 UTC 是最终兜底。GitHub schedule 偶发排队或丢触发时，不再依赖单个槽位。
+# 脚本仍然只抓上一个完整月份；同一月份已经存在时，定时重试在 checkout 后直接结束，
+# 不安装依赖、不发通知，避免重复抓取和运行噪音。手动/push 入口不走这个门禁。
 on:
   workflow_dispatch:
     inputs:
@@ -39,19 +27,15 @@ on:
     paths:
       - '.github/workflows/**'
   schedule:
-    # 每月 15 日、18 日 04:23 UTC = 北京时间 12:23；18 日是兜底，抓到了就空跑。
-    # 分钟取 23 而不是 0 是刻意的：整点是 GitHub Actions 排队最拥挤的时段，schedule 会被往后压。
-    # 实测 2026-09-15 那次延迟 307 分钟、09-18 那次延迟 280 分钟（都是 04:00 UTC 的槽位），
-    # 本该中午跑的任务拖到傍晚才开始。换成非整点的分钟值是社区通行的缓解办法。
-    # 延迟多久不影响正确性（脚本幂等、且只抓已完整结束的月份），只影响结果什么时候可预期地出现。
+    # 15 日 04:23 UTC = 北京时间 12:23，主抓；18 日同槽位是最终兜底。
+    # 分钟取 23 而不是 0 是刻意的：整点是 GitHub Actions 排队最拥挤的时段。
     - cron: '23 4 15,18 * *'
+    # 16/17 日两个错峰重试：北京时间 09:17、15:47。
+    - cron: '17 1 16,17 * *'
+    - cron: '47 7 16,17 * *'
 
-# 同一时间只允许一次同步在跑。这个工作流有三个入口（schedule / push 改了 workflow 文件 /
-# 手动 dispatch），它们可以在几分钟内先后触发；而每次运行最后都要 commit + push 到 main，
-# 两次并行跑到最后会撞非快进失败，先跑完的那次白做。
-# cancel-in-progress 必须是 false：抓取一个月要走几十个分页请求，中途取消等于前面全白跑，
-# 而且什么都不会提交。让后来的那次排队，等前面跑完再开始——那时它大概率发现数据已经在库里，
-# 直接空跑结束，这正是我们想要的。
+# 同一时间只允许一次同步在跑。后来的 schedule 运行排队，等前面完成后再发现数据已存在，
+# 由 schedule_gate 空跑退出；cancel-in-progress 必须是 false，避免抓取中途被取消。
 concurrency:
   group: sync-car-sales-data
   cancel-in-progress: false
@@ -62,44 +46,120 @@ jobs:
     timeout-minutes: 300
     permissions:
       contents: write
-    # 就算脚本内部出了没兜住的异常，也不要让整个 job 显示失败——
-    # 抓取失败/被拦截本身就是我们要收集的结论，不是流程错误
-    continue-on-error: true
+    # 抓取步骤本身仍然允许写完报告和 artifact；但 schedule 末尾会校验目标月份，
+    # 目标月份仍缺失时让整个 workflow 真实失败，避免 workflow_run 把旧看板误当成已更新。
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 只给 schedule 做轻量门禁。槽位均在 UTC 01:17–07:47（北京时间同一日 09:17–15:47），
+      # 因此用 UTC 计算上一个月与用 Asia/Shanghai 计算结果一致；跨年也显式处理。
+      # 读 CSV 失败时 fail-open，让真正的同步继续跑，不把预检故障伪装成成功空跑。
+      - name: Check scheduled target
+        id: schedule_gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import csv
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          should_run = True
+          target = "unknown"
+          event_name = os.environ.get("EVENT_NAME", "")
+
+          if event_name == "schedule":
+              now = datetime.now(timezone.utc)
+              year, month = now.year, now.month - 1
+              if month == 0:
+                  year, month = year - 1, 12
+              target = f"{year:04d}-{month:02d}"
+              try:
+                  with Path("data/sales.csv").open("r", encoding="utf-8", newline="") as handle:
+                      found = any(
+                          row.get("year", "").strip() == str(year)
+                          and row.get("month", "").strip() == str(month)
+                          for row in csv.DictReader(handle)
+                      )
+                  should_run = not found
+                  if found:
+                      print(f"定时重试门禁：{target} 已在 data/sales.csv，跳过同步和依赖安装")
+                  else:
+                      print(f"定时重试门禁：{target} 尚未在 data/sales.csv，继续同步")
+              except Exception as exc:
+                  should_run = True
+                  print(f"定时重试门禁读取失败，fail-open 继续同步：{exc}")
+          else:
+              print(f"{event_name or '未知'} 入口不走定时门禁，保留原有手动/push 行为")
+
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              output.write(f"should_run={'true' if should_run else 'false'}\n")
+              output.write(f"target_month={target}\n")
+          PY
+
       - name: Set up Python
+        if: ${{ github.event_name != 'schedule' || steps.schedule_gate.outputs.should_run == 'true' }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install Python dependencies
+        if: ${{ github.event_name != 'schedule' || steps.schedule_gate.outputs.should_run == 'true' }}
         run: pip install requests beautifulsoup4 lxml pandas
 
       # src/sync_script.py 和 src/notify_feishu.py 现在都是仓库里的普通文件，
-      # checkout 步骤已经把它们拉下来了，不再需要在这里用 heredoc 把源码写出来；
-      # 要改同步/通知逻辑，直接改 src/sync_script.py 或 src/notify_feishu.py 即可。
+      # checkout 步骤已经把它们拉下来了，不再需要在这里用 heredoc 把源码写出来。
       - name: Run sync script
-        # 脚本内部已经用 try/except 兜住了几乎所有异常，
-        # 这里再加一层 continue-on-error 保险，确保后面的 commit/upload 步骤一定能跑。
-        # 给这一步起个 id，是因为 sync.py 运行结束时会把"本次是否发生了值得关注的事情"
-        # (noteworthy: 新抓到数据 / 有失败放弃 / 被拦截 三者任一为真) 写进
-        # $GITHUB_OUTPUT，后面的"发送飞书通知"步骤要读这个值来判断该不该发通知——
-        # 纯粹的幂等空跑（比如月初 8 号数据还没发布）不应该产生通知噪音。
+        if: ${{ github.event_name != 'schedule' || steps.schedule_gate.outputs.should_run == 'true' }}
         id: run_sync
         continue-on-error: true
         env:
-          # push/schedule 触发时没有 inputs.max_months/force_refresh，两个都会是空字符串——
-          # sync.py 里 parse_max_months()/parse_force_refresh() 把空字符串分别按
-          # "只跑1个月"/"不重抓" 处理（保守优先），不会因为一次 push 或定时触发就误跑全量、
-          # 误重抓。定时任务本来就只需要抓"当前缺失的最新月份"，MAX_MONTHS=1（留空时的默认值）
-          # 正合适，不用特意在这里为 schedule 分支设置成别的值。
           MAX_MONTHS: ${{ inputs.max_months }}
           FORCE_REFRESH: ${{ inputs.force_refresh }}
-          # 报告里记一笔这次是怎么触发的（schedule / workflow_dispatch / push），方便事后追查。
           TRIGGER_EVENT: ${{ github.event_name }}
         run: python3 src/sync_script.py
+
+      # 数据源超时/拦截时 sync_script 会写出报告后结束。定时任务不能只看脚本退出码：
+      # 末尾必须确认上一个完整月份确实进了 sales.csv；否则失败并让 workflow_run 停在失败态，
+      # 同时由后面的 always() 提交报告、上传 artifact、发送通知。手动/push 不改变原行为。
+      - name: Validate scheduled target
+        id: validate_schedule
+        if: ${{ always() && github.event_name == 'schedule' }}
+        shell: bash
+        env:
+          TARGET_MONTH: ${{ steps.schedule_gate.outputs.target_month }}
+        run: |
+          python3 - <<'PY'
+          import csv
+          import os
+          from pathlib import Path
+
+          target = os.environ.get("TARGET_MONTH", "")
+          try:
+              target_year, target_month = (int(part) for part in target.split("-", 1))
+          except Exception:
+              raise SystemExit(f"无法解析定时任务目标月份: {target!r}")
+
+          try:
+              with Path("data/sales.csv").open("r", encoding="utf-8", newline="") as handle:
+                  found = any(
+                      row.get("year", "").strip() == str(target_year)
+                      and row.get("month", "").strip() == str(target_month)
+                      for row in csv.DictReader(handle)
+                  )
+          except Exception as exc:
+              raise SystemExit(f"无法读取 data/sales.csv，定时同步失败: {exc}")
+
+          if not found:
+              raise SystemExit(
+                  f"定时同步未获得目标月份 {target}：数据源可能超时/拦截；"
+                  "已保留 sync_report.md 并将在后续 always() 步骤上传和告警"
+              )
+          print(f"定时同步校验通过：data/sales.csv 已包含 {target}")
+          PY
 
       - name: Drop oversized files before commit
         if: always()
@@ -108,25 +168,22 @@ jobs:
           find data/ -type f -size +50M -print -exec sh -c 'echo "文件过大已删除: $(basename "$1")" > "$1.toolarge.txt"; rm -f "$1"' _ {} \; || true
 
       - name: Commit sync results back to repo
-        # 定时任务开始跑之后，sync 和其它手动触发/别的工作流撞车（同时往仓库 push）的概率
-        # 变高了——直接 git push 一旦撞上 non-fast-forward 会被拒绝，之前 continue-on-error
-        # 会把这类失败整个吞掉，日志上完全看不出发生过什么。现在改成显式重试：push 失败就
-        # git pull --rebase --autostash 再试，最多 3 次，间隔递增；三次都失败时打印醒目的
-        # 失败信息（不再静默），但步骤本身仍然 continue-on-error —— 数据已经在 artifact 里，
-        # 不该因为一次推送竞争让整个 job 显示失败。
+        id: commit_sync
         if: always()
-        continue-on-error: true
         run: |
+          set -eu
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A data/ || true
+          git add -A data/
           if git diff --staged --quiet; then
             echo "没有变化，跳过提交"
           else
             git commit -m "chore: sync car sales data (16888) [skip ci]"
+            PUSH_OK=0
             for i in 1 2 3; do
               if git push; then
                 echo "push 成功"
+                PUSH_OK=1
                 break
               fi
               echo "push 失败（第 $i 次），拉取远端后重试 ..."
@@ -140,11 +197,13 @@ jobs:
                 echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
               fi
             done
+            if [ "$PUSH_OK" != "1" ]; then
+              echo "!! git push 连续 3 次失败，data/ 的更新没有推送成功"
+              exit 1
+            fi
           fi
 
       - name: Upload sync output
-        # 关键：即使上面的步骤失败，也要执行这一步，
-        # 否则运行失败时我们什么产出都拿不到
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -154,28 +213,18 @@ jobs:
           retention-days: 30
 
       - name: Send Feishu notification
-        # 条件解释：
-        #   - always() 保证就算前面的步骤失败/被跳过，这一步依然有机会跑（通知本身也包括
-        #     "失败了要不要告警"这一类场景，不能因为前面失败就不发通知）。
-        #   - steps.run_sync.outputs.noteworthy != 'false'：只有在明确知道"这次纯粹是
-        #     幂等空跑、什么都没发生"（noteworthy 显式写成了 'false'）时才跳过。这个值
-        #     没写出来（比如 sync.py 在写出这个值之前就整个崩溃了）时按"!= 'false'"算，
-        #     即默认发送——宁可多发一条，也不要把一次真正的崩溃悄悄吞掉不通知。
-        #   - steps.run_sync.outcome == 'failure'：即使上面判断不出 noteworthy（罕见的
-        #     环境级失败，比如 python3 都跑不起来），只要这一步本身标记为失败，也强制发送。
-        # notify_feishu.py 内部自己会兜住"FEISHU_WEBHOOK 没配置"的情况，直接打印说明后
-        # exit(0)，不会因为用户还没配置 Secret 就让这一步失败。
+        # schedule 重试命中已有月份时，run_sync 是 skipped，不应让空跑发噪音。
+        # 预检 fail-open 或同步失败时仍按原规则通知；手动/push 完全保留原行为。
         if: |
           always() &&
-          (steps.run_sync.outputs.noteworthy != 'false' || steps.run_sync.outcome == 'failure')
+          (github.event_name != 'schedule' || steps.schedule_gate.outputs.should_run == 'true') &&
+          (steps.run_sync.outputs.noteworthy != 'false' || steps.run_sync.outcome == 'failure' ||
+           steps.validate_schedule.outcome == 'failure' || steps.commit_sync.outcome == 'failure')
         continue-on-error: true
         env:
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
           FEISHU_SECRET: ${{ secrets.FEISHU_SECRET }}
           DASHBOARD_URL: https://vannissiuu.github.io/car-sales-tracker/
-          # 把同步步骤的真实结果原样传给通知脚本，脚本自己会先判"这次同步跑没跑成"
-          # 再决定要不要信任 sync_report.md 的内容——绝不能只靠报告文件本身的内容
-          # 判断本次状态，它随时可能是上一次成功运行遗留下来的旧文件。
           SYNC_OUTCOME: ${{ steps.run_sync.outcome }}
           SYNC_NOTEWORTHY: ${{ steps.run_sync.outputs.noteworthy }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
