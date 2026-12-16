@@ -1,11 +1,11 @@
 # 同步报告
 
-- 运行时间 (UTC): 2026-11-18T13:10:05.077379+00:00 ~ 2026-11-18T13:10:05.157040+00:00
-- 触发方式: schedule
-- GITHUB_RUN_ID: 44310898239
-- 耗时: 0 秒
-- max_months 本次生效值: 未设置/空 (push 触发或未传参) -> 保守默认只跑 1 个月
-- force_refresh 本次生效值: False (未设置/空 (push 触发或未传参) -> 默认不重抓)
+- 运行时间 (UTC): 2026-12-16T00:01:12.498728+00:00 ~ 2026-12-16T00:02:32.822501+00:00
+- 触发方式: workflow_dispatch
+- GITHUB_RUN_ID: 49679322721
+- 耗时: 80 秒
+- max_months 本次生效值: MAX_MONTHS=1 -> 本次最多跑 1 个月
+- force_refresh 本次生效值: False (FORCE_REFRESH='false' 不在 true/1/yes 之列 -> 保守按 False（不重抓）处理)
 - 是否被拦截: 否
 - 累计总行数 (sales.csv): 20682
 - 累计厂商数 (manufacturers.txt): 116
@@ -153,8 +153,10 @@
 
 (无 — 可能所有目标月份此前已抓取完毕，或本次运行未成功完成任何一个月)
 
-## 本次运行放弃的月份 (0 个)
+## 本次运行放弃的月份 (1 个)
 
+- 2026-11: 202611 主榜抓取失败或为空
 
-## 请求失败记录 (0 条)
+## 请求失败记录 (1 条)
 
+- 202611 主榜 第1页失败: 请求异常: HTTPSConnectionPool(host='xl.16888.com', port=443): Max retries exceeded with url: /style-202611-202611-1.html (Caused by ConnectTimeoutError(<HTTPSConnection(host='xl.16888.com', port=443) at 0x7dac11173b90>, 'Connection to xl.16888.com timed out. (connect timeout=20)')) (https://xl.16888.com/style-202611-202611-1.html)
